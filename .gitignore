@@ -1,0 +1,30 @@
+# Virtual environment
+venv/
+env/
+
+# Environment variables (VERY IMPORTANT — contains secrets)
+.env
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# VS Code
+.vscode/
+
+# Mac / Windows junk
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Jupyter (if you ever use it)
+.ipynb_checkpoints/
+
+# Build / dist
+build/
+dist/
+*.egg-info/
