@@ -28,3 +28,7 @@ Thumbs.db
 build/
 dist/
 *.egg-info/
+
+# Logs
+logs/
+*.log
