@@ -1,70 +1,98 @@
-from lumibot.brokers import Alpaca  # broker
-from lumibot.backtesting import YahooDataBacktesting  # backtesting strategy
-from lumibot.strategies.strategy import Strategy  # bot
-from lumibot.traders import Trader
-from datetime import datetime
-
-from dotenv import load_dotenv
-import os
-
-load_dotenv()
-
-API_KEY = os.getenv("API_KEY")
-API_SECRET = os.getenv("API_SECRET")
-BASE_URL = os.getenv("BASE_URL")
+import numpy as np
+from sklearn.linear_model import SGDClassifier
 
 
-ALPACA_CREDS = {
-    "API_KEY": API_KEY,
-    "API_SECRET": API_SECRET,
-    "BASE_URL": BASE_URL,
-    "PAPER": True,
-}
+class MLStrategy:
+    def __init__(self):
+        # Online learning model (logistic regression via SGD)
+        self.model = SGDClassifier(loss="log_loss")
 
+        self.trained = False
+        self.prices = []
 
-class MLTrader(Strategy):
-    def initialize(self, symbol: str = "SPY", cash_at_risk: float = 0.5):
-        self.symbol = symbol
-        self.sleeptime = "24H"
-        self.last_trade = None
-        self.cash_at_risk = cash_at_risk
+    # -------------------------
+    # DATA INGESTION
+    # -------------------------
+    def add_price(self, price: float):
+        self.prices.append(float(price))
 
-    def position_sizing(self):
-        cash = self.get_cash()
-        last_price = self.get_last_price(self.symbol)
-        quantity = round(cash * self.cash_at_risk / last_price)
-        return cash, last_price, quantity
+    # -------------------------
+    # FEATURE ENGINEERING
+    # -------------------------
+    def _features(self):
+        """
+        Creates a simple but effective feature set:
+        - momentum (last return)
+        - previous momentum
+        - trend (mean returns)
+        - volatility (std returns)
+        """
 
-    def on_trading_iteration(self):
-        cash, last_price, quantity = self.position_sizing()
+        if len(self.prices) < 6:
+            return None
 
-        if cash > last_price:
-            if self.last_trade == None:
-                order = self.create_order(
-                    self.symbol,
-                    quantity,
-                    "buy",
-                    type="bracket",
-                    take_profit_price=last_price * 1.20,
-                    stop_loss_price=last_price * 0.95,
-                )
-                self.submit_order(order)
-                self.last_trade = "buy"
+        p = np.array(self.prices)
+        r = np.diff(p) / p[:-1]
 
+        # safety check (prevents NaN crashes)
+        if len(r) < 5:
+            return None
 
-start_date = datetime(2023, 12, 15)
-end_date = datetime(2023, 12, 31)
+        features = np.array([
+            r[-1],                  # short-term momentum
+            r[-2],                  # lag momentum
+            np.mean(r[-5:]),        # trend strength
+            np.std(r[-5:])          # volatility
+        ]).reshape(1, -1)
 
+        return features
 
-broker = Alpaca(ALPACA_CREDS)
-strategy = MLTrader(
-    name="mlstrat", broker=broker, parameters={"symbol": "SPY", "cash_at_risk": 0.5}
-)
+    # -------------------------
+    # PREDICTION (PROBABILITY)
+    # -------------------------
+    def predict(self):
+        x = self._features()
 
+        if x is None:
+            return 0.5  # neutral default
 
-strategy.backtest(
-    YahooDataBacktesting,
-    start_date,
-    end_date,
-    parameters={"symbol": "SPY", "cash_at_risk": 0.5},
-)
+        if not self.trained:
+            return 0.5  # no model yet → neutral
+
+        return self.model.predict_proba(x)[0][1]
+
+    # -------------------------
+    # TRAINING (ONLINE LEARNING)
+    # -------------------------
+    def update(self):
+        x = self._features()
+
+        if x is None:
+            return
+
+        # LABEL:
+        # 1 = price went up, 0 = price went down
+        y = 1 if self.prices[-1] > self.prices[-2] else 0
+
+        if not self.trained:
+            self.model.partial_fit(x, [y], classes=[0, 1])
+            self.trained = True
+        else:
+            self.model.partial_fit(x, [y])
+
+    # -------------------------
+    # TRADING SIGNAL ENGINE
+    # -------------------------
+    def act(self):
+        """
+        Converts ML probability → trading signal
+        """
+
+        prob = self.predict()
+
+        if prob > 0.55:
+            return "BUY"
+        elif prob < 0.45:
+            return "SELL"
+        else:
+            return "HOLD"
